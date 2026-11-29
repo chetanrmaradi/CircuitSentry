@@ -1,4 +1,3 @@
-```js
 const express = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -7,7 +6,13 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_HISTORY = 200;
 const VALID_ZONES = ["A", "B", "C"];
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+// Vercel Functions only allow writes under /tmp, and that storage is not shared
+// between instances, so deployed history is temporary until a database is added.
+const DATA_DIR =
+  process.env.DATA_DIR ||
+  (process.env.VERCEL
+    ? path.join(require("node:os").tmpdir(), "circuitsentry")
+    : path.join(__dirname, "data"));
 const DATA_FILE = path.join(DATA_DIR, "events.json");
 const FRONTEND_DIST = path.resolve(__dirname, "../frontend/dist");
 
@@ -70,13 +75,14 @@ function validateReading(body) {
     const value = zones[zone];
 
     if (
-  typeof value !== "number" ||
-  !Number.isFinite(value) ||
-  value < 0 ||
-  value > 3.3
-) {
-  return "Zone " + zone + " must be a finite voltage from 0 to 3.3 V.";
-}
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 3.3
+    ) {
+      return "Zone " + zone + " must be a finite voltage from 0 to 3.3 V.";
+    }
+  }
 
   return null;
 }
@@ -168,4 +174,3 @@ app.listen(PORT, () => {
   console.log(`CircuitSentry API listening on port ${PORT}`);
   console.log(`Persistent event store: ${DATA_FILE}`);
 });
-```

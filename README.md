@@ -102,19 +102,22 @@ curl.exe -X POST http://127.0.0.1:3000/api/data -H "Content-Type: application/js
 
 Refresh `http://127.0.0.1:3000/api/events` and the dashboard. Zone B should show the low-voltage demo reading.
 
-## Deploy the frontend on Vercel
+## Deploy on Vercel
 
-The React + Vite dashboard can be deployed from GitHub using Vercel's website.
+The dashboard and the API deploy together as one Vercel project using [Vercel Services](https://vercel.com/docs/services). The root `vercel.json` defines two services:
 
-1. Open [Vercel](https://vercel.com/) and sign in with GitHub.
-2. Click **Add New → Project** and import `chetanrmaradi/CircuitSentry`.
-3. Set **Root Directory** to `frontend`.
-4. Confirm Framework Preset is **Vite**.
-5. Build Command: `npm run build`.
-6. Output Directory: `dist`.
-7. Click **Deploy**.
+| Service | Root | Framework | Public routes |
+| --- | --- | --- | --- |
+| `backend` | `backend/` | Express | `/api/*` |
+| `frontend` | `frontend/` | Vite | everything else |
 
-Vercel will build and host the frontend. The backend API is a separate service for now; the deployed dashboard will need a reachable API URL before its live readings and demo controls work. The backend is not converted to Vercel Functions in this change.
+Because both share one domain, the dashboard keeps calling relative `/api/...` URLs, and the ESP32/simulator posts to `https://<your-deployment>/api/data`.
+
+1. Import `chetanrmaradi/CircuitSentry` in Vercel and leave **Root Directory** empty (the repository root).
+2. Leave the Framework Preset as **Services**; build settings come from `vercel.json`.
+3. Deploy. Pushes to `main` create production deployments; other branches create Preview Deployments.
+
+**Storage note:** on Vercel the JSON event store is written to the function's `/tmp` directory. It is temporary and not shared between function instances, so readings can disappear after a cold start. Use a database for durable event history.
 
 Each commit pushed to the connected production branch (normally `main`) can trigger a new production deployment, and other branches can create Preview Deployments.
 
