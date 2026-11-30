@@ -1,4 +1,3 @@
-```js
 const express = require("express");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,7 +9,6 @@ const VALID_ZONES = ["A", "B", "C"];
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "events.json");
 const FRONTEND_DIST = path.resolve(__dirname, "../frontend/dist");
-
 app.disable("x-powered-by");
 app.use(express.json({ limit: "10kb", strict: true }));
 
@@ -70,13 +68,14 @@ function validateReading(body) {
     const value = zones[zone];
 
     if (
-  typeof value !== "number" ||
-  !Number.isFinite(value) ||
-  value < 0 ||
-  value > 3.3
-) {
-  return "Zone " + zone + " must be a finite voltage from 0 to 3.3 V.";
-}
+      typeof value !== "number" ||
+      !Number.isFinite(value) ||
+      value < 0 ||
+      value > 3.3
+    ) {
+      return "Zone " + zone + " must be a finite voltage from 0 to 3.3 V.";
+    }
+  }
 
   return null;
 }
@@ -130,7 +129,6 @@ app.get("/api/events", (_req, res) => {
 
 // Serve the production React build.
 app.use(express.static(FRONTEND_DIST));
-
 app.get("/", (_req, res, next) => {
   const indexFile = path.join(FRONTEND_DIST, "index.html");
 
@@ -139,7 +137,7 @@ app.get("/", (_req, res, next) => {
   }
 
   return res.status(503).json({
-    error: "Frontend build not found. Check the Render build logs."
+    error: "Frontend build not found. Check the deployment build logs."
   });
 });
 
@@ -165,7 +163,6 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`CircuitSentry API listening on port ${PORT}`);
-  console.log(`Persistent event store: ${DATA_FILE}`);
+  console.log("CircuitSentry API listening on port " + PORT);
+  console.log("Persistent event store: " + DATA_FILE);
 });
-```
