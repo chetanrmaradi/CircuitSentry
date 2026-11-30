@@ -102,22 +102,6 @@ curl.exe -X POST http://127.0.0.1:3000/api/data -H "Content-Type: application/js
 
 Refresh `http://127.0.0.1:3000/api/events` and the dashboard. Zone B should show the low-voltage demo reading.
 
-## Deploy the frontend on Vercel
-
-The React + Vite dashboard can be deployed from GitHub using Vercel's website.
-
-1. Open [Vercel](https://vercel.com/) and sign in with GitHub.
-2. Click **Add New → Project** and import `chetanrmaradi/CircuitSentry`.
-3. Set **Root Directory** to `frontend`.
-4. Confirm Framework Preset is **Vite**.
-5. Build Command: `npm run build`.
-6. Output Directory: `dist`.
-7. Click **Deploy**.
-
-Vercel will build and host the frontend. The backend API is a separate service for now; the deployed dashboard will need a reachable API URL before its live readings and demo controls work. The backend is not converted to Vercel Functions in this change.
-
-Each commit pushed to the connected production branch (normally `main`) can trigger a new production deployment, and other branches can create Preview Deployments.
-
 ## Mokxi simulator connection
 
 Follow [the Mokxi simulation guide](docs/mokxi-simulation.md). Use the Wi-Fi SSID/password shown in the actual simulator's ESP32 board properties; do not assume Wokwi defaults are valid in every Mokxi project. Keep the HTTPS tunnel and backend running while testing.
