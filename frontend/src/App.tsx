@@ -1,5 +1,6 @@
 
 import { useCallback, useEffect, useState } from "react";
+import { API_BASE_URL, apiUrl, parseJsonResponse } from "./api";
 import "./App.css";
 
 type Zone = {
@@ -42,17 +43,35 @@ function App() {
 
   const fetchReadings = useCallback(async () => {
     try {
-      const response = await fetch("/api/events");
+      const healthResponse = await fetch(apiUrl("/api/health"), {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
 
-      if (!response.ok) {
-        throw new Error("Backend request failed");
+      const healthData = await parseJsonResponse<{ status?: string }>(
+        healthResponse,
+        "/api/health"
+      );
+
+      if (healthData.status !== "ok") {
+        throw new Error("Backend health check did not return status ok.");
       }
 
-      const data = await response.json();
-
-      const events: EventRecord[] = data.events ?? [];
-
       setConnected(true);
+
+      const eventsResponse = await fetch(apiUrl("/api/events"), {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+
+      const data = await parseJsonResponse<{ events?: EventRecord[] }>(
+        eventsResponse,
+        "/api/events"
+      );
+
+      const events: EventRecord[] = Array.isArray(data.events)
+        ? data.events
+        : [];
 
       if (events.length > 0) {
         const latest = events[events.length - 1];
@@ -75,27 +94,44 @@ function App() {
       }
     } catch (error) {
       setConnected(false);
-      setMessage("Cannot communicate with the backend.");
+      if (error instanceof TypeError) {
+        const target = API_BASE_URL || "the Vite /api proxy";
+        setMessage(
+          `Cannot communicate with the backend at ${target}. Check that the backend is running and CORS is enabled.`
+        );
+      } else if (error instanceof Error) {
+        setMessage(`Cannot communicate with the backend: ${error.message}`);
+      } else {
+        setMessage("Cannot communicate with the backend.");
+      }
       console.error(error);
     }
   }, []);
 
   useEffect(() => {
-    fetchReadings();
+    const initialTimer = window.setTimeout(() => {
+      void fetchReadings();
+    }, 0);
 
-    const timer = window.setInterval(fetchReadings, 2000);
+    const timer = window.setInterval(() => {
+      void fetchReadings();
+    }, 2000);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+    };
   }, [fetchReadings]);
 
   async function sendTestReading(
     readings: { A: number; B: number; C: number }
   ) {
     try {
-      const response = await fetch("/api/data", {
+      const response = await fetch(apiUrl("/api/data"), {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          Accept: "application/json",
         },
         body: JSON.stringify({
           deviceId: "CircuitSentry-Demo",
@@ -103,14 +139,13 @@ function App() {
         }),
       });
 
-      if (!response.ok) {
-        throw new Error("Could not send readings");
-      }
-
+      await parseJsonResponse(response, "/api/data");
       await fetchReadings();
     } catch (error) {
       console.error(error);
-      setMessage("Failed to send readings to the backend.");
+      const detail =
+        error instanceof Error ? error.message : "Unknown backend error.";
+      setMessage(`Failed to send readings to the backend: ${detail}`);
     }
   }
 

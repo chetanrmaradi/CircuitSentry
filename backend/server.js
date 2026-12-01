@@ -9,7 +9,46 @@ const VALID_ZONES = ["A", "B", "C"];
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const DATA_FILE = path.join(DATA_DIR, "events.json");
 const FRONTEND_DIST = path.resolve(__dirname, "../frontend/dist");
+const DEFAULT_ALLOWED_ORIGINS = [
+  "https://circuitsentry.vercel.app",
+  "http://localhost:5173",
+  "http://127.0.0.1:5173"
+];
+const configuredOrigins = (process.env.CORS_ORIGIN || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
+const ALLOWED_ORIGINS = new Set(
+  configuredOrigins.length > 0 ? configuredOrigins : DEFAULT_ALLOWED_ORIGINS
+);
+
 app.disable("x-powered-by");
+app.use((req, res, next) => {
+  const requestOrigin = req.headers.origin;
+  const normalizedOrigin = requestOrigin
+    ? requestOrigin.replace(/\/+$/, "")
+    : "";
+  const isAllowedOrigin = Boolean(
+    requestOrigin && ALLOWED_ORIGINS.has(normalizedOrigin)
+  );
+
+  if (isAllowedOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", requestOrigin);
+    res.setHeader("Vary", "Origin");
+  }
+
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    if (requestOrigin && !isAllowedOrigin) {
+      return res.status(403).json({ error: "Origin not allowed by CORS." });
+    }
+    return res.sendStatus(204);
+  }
+
+  return next();
+});
 app.use(express.json({ limit: "10kb", strict: true }));
 
 function loadHistory() {
@@ -127,17 +166,19 @@ app.get("/api/events", (_req, res) => {
   });
 });
 
-// Serve the production React build.
+// Serve the production React build when present, otherwise return API status.
 app.use(express.static(FRONTEND_DIST));
-app.get("/", (_req, res, next) => {
+app.get("/", (_req, res) => {
   const indexFile = path.join(FRONTEND_DIST, "index.html");
 
   if (fs.existsSync(indexFile)) {
     return res.sendFile(indexFile);
   }
 
-  return res.status(503).json({
-    error: "Frontend build not found. Check the deployment build logs."
+  return res.json({
+    project: "CircuitSentry",
+    mode: "prototype",
+    message: "Backend API is running"
   });
 });
 
