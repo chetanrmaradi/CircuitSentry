@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL, apiUrl, parseJsonResponse } from "./api";
 import "./App.css";
@@ -6,7 +5,7 @@ import "./App.css";
 type Zone = {
   id: string;
   name: string;
-  voltage: number;
+  voltage: number | null;
 };
 
 type EventRecord = {
@@ -19,28 +18,77 @@ type EventRecord = {
   };
 };
 
-const initialZones: Zone[] = [
-  { id: "A", name: "Zone A", voltage: 1.65 },
-  { id: "B", name: "Zone B", voltage: 1.65 },
-  { id: "C", name: "Zone C", voltage: 1.65 },
+const BASELINE_VOLTAGE = 1.65;
+const FAULT_THRESHOLD = 0.30;
+const STALE_AFTER_MS = 60_000;
+
+const emptyZones: Zone[] = [
+  { id: "A", name: "Zone A", voltage: null },
+  { id: "B", name: "Zone B", voltage: null },
+  { id: "C", name: "Zone C", voltage: null },
 ];
 
+function isZoneFault(voltage: number | null): boolean {
+  if (voltage === null || !Number.isFinite(voltage)) {
+    return false;
+  }
+  // Round to 4 decimal places so 1.35 V and 1.95 V boundaries are exact in IEEE-754 float math.
+  const deviation =
+    Math.round(Math.abs(voltage - BASELINE_VOLTAGE) * 10000) / 10000;
+  return deviation > FAULT_THRESHOLD;
+}
+
+function selectLatestEvent(
+  events: EventRecord[],
+  preferDemo: boolean
+): EventRecord | null {
+  if (events.length === 0) {
+    return null;
+  }
+
+  const mokxiEvents = events.filter(
+    (event) => event.deviceId === "CircuitSentry-Mokxi"
+  );
+  const nonDemoEvents = events.filter(
+    (event) => event.deviceId !== "CircuitSentry-Demo"
+  );
+
+  if (preferDemo) {
+    const newest = events[events.length - 1];
+    if (newest.deviceId === "CircuitSentry-Demo") {
+      return newest;
+    }
+  }
+
+  if (mokxiEvents.length > 0) {
+    return mokxiEvents[mokxiEvents.length - 1];
+  }
+
+  if (nonDemoEvents.length > 0) {
+    return nonDemoEvents[nonDemoEvents.length - 1];
+  }
+
+  return events[events.length - 1];
+}
+
 function App() {
-  const [zones, setZones] = useState<Zone[]>(initialZones);
+  const [zones, setZones] = useState<Zone[]>(emptyZones);
   const [connected, setConnected] = useState(false);
-  const [lastUpdate, setLastUpdate] = useState("Waiting for data...");
+  const [deviceId, setDeviceId] = useState("NO DATA RECEIVED");
+  const [lastUpdate, setLastUpdate] = useState("NO DATA RECEIVED");
+  const [lastTimestampMs, setLastTimestampMs] = useState<number | null>(null);
+  const [isStale, setIsStale] = useState(false);
   const [message, setMessage] = useState(
-    "Waiting for backend readings."
+    "NO DATA RECEIVED — Waiting for backend readings."
   );
+
   const isFetchingRef = useRef(false);
+  const preferDemoRef = useRef(false);
+  const lastMokxiTimestampRef = useRef<string | null>(null);
 
-  const faultCount = zones.filter(
-    (zone) => Math.abs(zone.voltage - 1.65) > 0.30
-  ).length;
-
-  const faultZone = zones.find(
-    (zone) => Math.abs(zone.voltage - 1.65) > 0.30
-  );
+  const hasData = zones.every((zone) => zone.voltage !== null);
+  const faultZones = zones.filter((zone) => isZoneFault(zone.voltage));
+  const faultCount = faultZones.length;
 
   const fetchReadings = useCallback(async (force = false) => {
     if (!force && isFetchingRef.current) {
@@ -79,24 +127,70 @@ function App() {
         ? data.events
         : [];
 
-      if (events.length > 0) {
-        const latest = events[events.length - 1];
+      const newestMokxi = events
+        .filter((event) => event.deviceId === "CircuitSentry-Mokxi")
+        .pop();
 
-        setZones([
-          { id: "A", name: "Zone A", voltage: Number(latest.zones.A) },
-          { id: "B", name: "Zone B", voltage: Number(latest.zones.B) },
-          { id: "C", name: "Zone C", voltage: Number(latest.zones.C) },
-        ]);
+      if (
+        newestMokxi &&
+        newestMokxi.timestamp !== lastMokxiTimestampRef.current
+      ) {
+        lastMokxiTimestampRef.current = newestMokxi.timestamp;
+        preferDemoRef.current = false;
+      }
 
-        setLastUpdate(
-          new Date(latest.timestamp).toLocaleTimeString()
-        );
+      const latest = selectLatestEvent(events, preferDemoRef.current);
 
+      if (!latest) {
+        setZones(emptyZones);
+        setDeviceId("NO DATA RECEIVED");
+        setLastUpdate("NO DATA RECEIVED");
+        setLastTimestampMs(null);
+        setIsStale(false);
         setMessage(
-          `Latest readings received from ${latest.deviceId}.`
+          "NO DATA RECEIVED — Backend is online, waiting for sensor readings from CircuitSentry-Mokxi."
+        );
+        return;
+      }
+
+      const nextZones: Zone[] = [
+        { id: "A", name: "Zone A", voltage: Number(latest.zones.A) },
+        { id: "B", name: "Zone B", voltage: Number(latest.zones.B) },
+        { id: "C", name: "Zone C", voltage: Number(latest.zones.C) },
+      ];
+
+      const parsedMs = Date.parse(latest.timestamp);
+      const stale = Number.isFinite(parsedMs)
+        ? Date.now() - parsedMs > STALE_AFTER_MS
+        : false;
+
+      setZones(nextZones);
+      setDeviceId(latest.deviceId);
+      setLastTimestampMs(Number.isFinite(parsedMs) ? parsedMs : null);
+      setLastUpdate(
+        Number.isFinite(parsedMs)
+          ? new Date(parsedMs).toLocaleString()
+          : latest.timestamp
+      );
+      setIsStale(stale);
+
+      const activeFaults = nextZones.filter((zone) => isZoneFault(zone.voltage));
+
+      if (activeFaults.length > 0) {
+        const faultSummary = activeFaults
+          .map((zone) => `${zone.name} (${zone.voltage?.toFixed(2)} V)`)
+          .join(", ");
+        setMessage(
+          `${stale ? "STALE DATA — " : ""}Fault detected in ${faultSummary} from ${latest.deviceId}.`
+        );
+      } else if (stale) {
+        setMessage(
+          `STALE DATA — Last normal reading received from ${latest.deviceId}.`
         );
       } else {
-        setMessage("Backend connected. Waiting for sensor readings.");
+        setMessage(
+          `Latest readings received from ${latest.deviceId}. All zones normal.`
+        );
       }
     } catch (error) {
       setConnected(false);
@@ -131,10 +225,21 @@ function App() {
     };
   }, [fetchReadings]);
 
+  useEffect(() => {
+    if (lastTimestampMs === null) {
+      return;
+    }
+    const staleTimer = window.setInterval(() => {
+      setIsStale(Date.now() - lastTimestampMs > STALE_AFTER_MS);
+    }, 5000);
+    return () => window.clearInterval(staleTimer);
+  }, [lastTimestampMs]);
+
   async function sendTestReading(
     readings: { A: number; B: number; C: number }
   ) {
     try {
+      preferDemoRef.current = true;
       const response = await fetch(apiUrl("/api/data"), {
         method: "POST",
         headers: {
@@ -158,7 +263,7 @@ function App() {
   }
 
   function simulateFault() {
-    sendTestReading({
+    void sendTestReading({
       A: 1.65,
       B: 0.65,
       C: 1.65,
@@ -166,12 +271,24 @@ function App() {
   }
 
   function restoreNormal() {
-    sendTestReading({
+    void sendTestReading({
       A: 1.65,
       B: 1.65,
       C: 1.65,
     });
   }
+
+  const systemStatusText = !hasData
+    ? "NO DATA RECEIVED"
+    : faultCount > 0
+      ? "FAULT"
+      : "NORMAL";
+
+  const systemStatusClass = !hasData
+    ? "stale-text"
+    : faultCount > 0
+      ? "fault-text"
+      : "normal-text";
 
   return (
     <main className="dashboard">
@@ -197,14 +314,14 @@ function App() {
         <div className="overview-card">
           <p>ACTIVE FAULTS</p>
           <h2 className={faultCount > 0 ? "fault-text" : ""}>
-            {faultCount}
+            {hasData ? faultCount : "--"}
           </h2>
         </div>
 
         <div className="overview-card">
           <p>SYSTEM STATUS</p>
-          <h2 className={faultCount > 0 ? "fault-text" : "normal-text"}>
-            {faultCount > 0 ? "WARNING" : "NORMAL"}
+          <h2 className={systemStatusClass}>
+            {systemStatusText}
           </h2>
         </div>
       </section>
@@ -213,29 +330,40 @@ function App() {
         <h2>PCB Zone Monitoring</h2>
 
         <p className="subtitle">
-          Voltage readings received from the backend
+          Voltage readings received from the backend ({deviceId}
+          {hasData && isStale ? " — STALE DATA" : ""})
         </p>
 
         <div className="zone-grid">
           {zones.map((zone) => {
-            const isFault = Math.abs(zone.voltage - 1.65) > 0.30;
+            const isMissing = zone.voltage === null;
+            const isFault = isZoneFault(zone.voltage);
+            const badgeClass = isMissing
+              ? "no-data-badge"
+              : isFault
+                ? "fault-badge"
+                : "normal-badge";
+            const badgeLabel = isMissing
+              ? "NO DATA"
+              : isFault
+                ? "FAULT"
+                : "NORMAL";
+            const barWidth = isMissing
+              ? 0
+              : Math.max(0, Math.min(100, (zone.voltage! / 3.3) * 100));
 
             return (
               <article className="zone-card" key={zone.id}>
                 <div className="zone-heading">
                   <h3>{zone.name}</h3>
 
-                  <span
-                    className={
-                      isFault ? "fault-badge" : "normal-badge"
-                    }
-                  >
-                    {isFault ? "FAULT" : "NORMAL"}
+                  <span className={badgeClass}>
+                    {badgeLabel}
                   </span>
                 </div>
 
                 <p className="voltage">
-                  {zone.voltage.toFixed(2)}
+                  {isMissing ? "--.--" : zone.voltage!.toFixed(2)}
                   <span> V</span>
                 </p>
 
@@ -245,18 +373,17 @@ function App() {
                       isFault ? "low-fill" : ""
                     }`}
                     style={{
-                      width: `${Math.max(
-                        0,
-                        Math.min(100, (zone.voltage / 3.3) * 100)
-                      )}%`,
+                      width: `${barWidth}%`,
                     }}
                   />
                 </div>
 
                 <p className="zone-description">
-                  {isFault
-                    ? "Abnormal voltage detected"
-                    : "Voltage within expected range"}
+                  {isMissing
+                    ? "NO DATA RECEIVED"
+                    : isFault
+                      ? "Abnormal voltage detected"
+                      : "Voltage within expected range (1.35–1.95 V)"}
                 </p>
               </article>
             );
@@ -269,9 +396,20 @@ function App() {
 
         <p>{message}</p>
 
-        {faultZone && (
+        {hasData && isStale && (
+          <p className="stale-text">
+            STALE DATA — Latest reading is older than 60 seconds.
+          </p>
+        )}
+
+        {faultZones.length > 0 && (
           <p className="fault-report">
-            Suspected fault location: <strong>{faultZone.name}</strong>
+            Suspected fault location:{" "}
+            <strong>
+              {faultZones
+                .map((zone) => `${zone.name} (${zone.voltage?.toFixed(2)} V)`)
+                .join(", ")}
+            </strong>
           </p>
         )}
       </section>
@@ -305,11 +443,12 @@ function App() {
       <footer>
         Backend: {connected ? "Connected" : "Disconnected"}
         <br />
+        Device: {deviceId}
+        <br />
         Last update: {lastUpdate}
+        {hasData && isStale ? " (STALE DATA)" : ""}
         <br />
         CircuitSentry | ESP32-based PCB monitoring prototype
-        <br />
-        Demo mode — test readings are simulated, not live hardware data.
       </footer>
     </main>
   );

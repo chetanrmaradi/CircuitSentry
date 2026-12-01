@@ -129,6 +129,7 @@ bool sendToBackend(float a, float b, float c) {
   }
 
   http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
 
   float safeA = constrain(a, 0.0f, 3.3f);
   float safeB = constrain(b, 0.0f, 3.3f);
@@ -229,12 +230,14 @@ void loop() {
   bool changeDue = faultChanged && (now - lastSendTime >= MIN_CHANGE_INTERVAL);
 
   if (periodicDue || changeDue) {
-    sendToBackend(voltageA, voltageB, voltageC);
+    bool uploaded = sendToBackend(voltageA, voltageB, voltageC);
     lastSendTime = millis();
-    hasSentOnce = true;
-    prevFaultA = faultA;
-    prevFaultB = faultB;
-    prevFaultC = faultC;
+    if (uploaded) {
+      hasSentOnce = true;
+      prevFaultA = faultA;
+      prevFaultB = faultB;
+      prevFaultC = faultC;
+    }
   }
 
   delay(1000);
