@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL, apiUrl, parseJsonResponse } from "./api";
 import "./App.css";
 
@@ -32,6 +32,7 @@ function App() {
   const [message, setMessage] = useState(
     "Waiting for backend readings."
   );
+  const isFetchingRef = useRef(false);
 
   const faultCount = zones.filter(
     (zone) => zone.voltage < 1.3
@@ -41,7 +42,12 @@ function App() {
     (zone) => zone.voltage < 1.3
   );
 
-  const fetchReadings = useCallback(async () => {
+  const fetchReadings = useCallback(async (force = false) => {
+    if (!force && isFetchingRef.current) {
+      return;
+    }
+
+    isFetchingRef.current = true;
     try {
       const healthResponse = await fetch(apiUrl("/api/health"), {
         headers: { Accept: "application/json" },
@@ -105,6 +111,8 @@ function App() {
         setMessage("Cannot communicate with the backend.");
       }
       console.error(error);
+    } finally {
+      isFetchingRef.current = false;
     }
   }, []);
 
@@ -140,7 +148,7 @@ function App() {
       });
 
       await parseJsonResponse(response, "/api/data");
-      await fetchReadings();
+      await fetchReadings(true);
     } catch (error) {
       console.error(error);
       const detail =
