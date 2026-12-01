@@ -1,6 +1,6 @@
-
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 
 // ---------- Hardware pins ----------
@@ -15,9 +15,10 @@ const int GREEN_LED_PIN = 25;
 const char* WIFI_SSID = "Wokwi-GUEST";
 const char* WIFI_PASSWORD = "";
 
-// Your ngrok HTTPS backend URL
+// Deployed Render backend endpoint
 const char* SERVER_URL =
-  "https://economy-sandbag-doorframe.ngrok-free.dev/api/data";
+  "https://circuitsentry.onrender.com/api/data";
+const char* DEVICE_ID = "CircuitSentry-Mokxi";
 
 // ---------- Detection settings ----------
 const int SAMPLE_COUNT = 10;
@@ -25,15 +26,21 @@ const int CALIBRATION_COUNT = 50;
 
 const float FAULT_THRESHOLD = 0.30;
 
-// Send one reading every 15 seconds during this short demo.
-// Mokxi Free has a limited daily request allowance.
+// Send one reading every 15 seconds during normal operation (conserves Mokxi quota),
+// and allow immediate upload on fault state change after a 5-second cooldown.
 const unsigned long SEND_INTERVAL = 15000;
+const unsigned long MIN_CHANGE_INTERVAL = 5000;
+const uint16_t HTTP_TIMEOUT_MS = 20000;
 
 float baselineA = 0;
 float baselineB = 0;
 float baselineC = 0;
 
 unsigned long lastSendTime = 0;
+bool hasSentOnce = false;
+bool prevFaultA = false;
+bool prevFaultB = false;
+bool prevFaultC = false;
 
 float readVoltage(int pin) {
   long total = 0;
@@ -44,7 +51,7 @@ float readVoltage(int pin) {
   }
 
   float average = total / (float)SAMPLE_COUNT;
-  return average * 3.3 / 4095.0;
+  return constrain(average * 3.3f / 4095.0f, 0.0f, 3.3f);
 }
 
 float calibrateZone(int pin) {
@@ -73,8 +80,13 @@ void calibrateSensors() {
 }
 
 void connectWiFi() {
+  if (WiFi.status() == WL_CONNECTED) {
+    return;
+  }
+
   Serial.print("\nConnecting to Mokxi Wi-Fi");
 
+  WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 
   unsigned long start = millis();
@@ -93,29 +105,41 @@ void connectWiFi() {
   }
 }
 
-void sendToBackend(float a, float b, float c,
-                   bool faultA, bool faultB, bool faultC) {
-
+bool sendToBackend(float a, float b, float c) {
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("Wi-Fi disconnected. Skipping upload.");
-    return;
+    Serial.println("Wi-Fi disconnected. Attempting reconnect...");
+    connectWiFi();
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("Wi-Fi still disconnected. Skipping upload.");
+      return false;
+    }
   }
 
-  HTTPClient http;
+  WiFiClientSecure client;
+  // Prototype/simulator TLS mode: skips CA pinning in Mokxi virtual ESP32.
+  client.setInsecure();
 
-  if (!http.begin(SERVER_URL)) {
+  HTTPClient http;
+  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setReuse(false);
+
+  if (!http.begin(client, SERVER_URL)) {
     Serial.println("Could not initialize HTTPS connection.");
-    return;
+    return false;
   }
 
   http.addHeader("Content-Type", "application/json");
 
+  float safeA = constrain(a, 0.0f, 3.3f);
+  float safeB = constrain(b, 0.0f, 3.3f);
+  float safeC = constrain(c, 0.0f, 3.3f);
+
   String payload = "{";
-  payload += "\"deviceId\":\"CircuitSentry-Mokxi\",";
+  payload += "\"deviceId\":\"" + String(DEVICE_ID) + "\",";
   payload += "\"zones\":{";
-  payload += "\"A\":" + String(a, 3) + ",";
-  payload += "\"B\":" + String(b, 3) + ",";
-  payload += "\"C\":" + String(c, 3);
+  payload += "\"A\":" + String(safeA, 3) + ",";
+  payload += "\"B\":" + String(safeB, 3) + ",";
+  payload += "\"C\":" + String(safeC, 3);
   payload += "}";
   payload += "}";
 
@@ -127,13 +151,27 @@ void sendToBackend(float a, float b, float c,
   Serial.print("Backend HTTP response: ");
   Serial.println(responseCode);
 
+  bool ok = false;
   if (responseCode > 0) {
-    Serial.println(http.getString());
+    String body = http.getString();
+    Serial.println(body);
+
+    if (responseCode >= 200 && responseCode < 300) {
+      Serial.println("Upload succeeded.");
+      ok = true;
+    } else if (responseCode == 429) {
+      Serial.println("Mokxi Real Internet quota reached (HTTP 429).");
+    } else {
+      Serial.printf("Backend rejected reading (HTTP %d).\n", responseCode);
+    }
   } else {
+    Serial.print("HTTPS request failed: ");
     Serial.println(http.errorToString(responseCode));
+    Serial.println("Check that Mokxi Real Internet is enabled and Render is reachable.");
   }
 
   http.end();
+  return ok;
 }
 
 void setup() {
@@ -151,8 +189,6 @@ void setup() {
 
   // Calibrate with all zones in their normal positions.
   calibrateSensors();
-
-  lastSendTime = millis() - SEND_INTERVAL;
 }
 
 void loop() {
@@ -160,9 +196,9 @@ void loop() {
   float voltageB = readVoltage(ZONE_B_PIN);
   float voltageC = readVoltage(ZONE_C_PIN);
 
-  bool faultA = abs(voltageA - baselineA) > FAULT_THRESHOLD;
-  bool faultB = abs(voltageB - baselineB) > FAULT_THRESHOLD;
-  bool faultC = abs(voltageC - baselineC) > FAULT_THRESHOLD;
+  bool faultA = fabs(voltageA - baselineA) > FAULT_THRESHOLD;
+  bool faultB = fabs(voltageB - baselineB) > FAULT_THRESHOLD;
+  bool faultC = fabs(voltageC - baselineC) > FAULT_THRESHOLD;
 
   bool anyFault = faultA || faultB || faultC;
 
@@ -186,13 +222,19 @@ void loop() {
     Serial.println("STATUS: NORMAL");
   }
 
-  if (millis() - lastSendTime >= SEND_INTERVAL) {
-    sendToBackend(
-      voltageA, voltageB, voltageC,
-      faultA, faultB, faultC
-    );
+  unsigned long now = millis();
+  bool faultChanged = hasSentOnce &&
+    (faultA != prevFaultA || faultB != prevFaultB || faultC != prevFaultC);
+  bool periodicDue = !hasSentOnce || (now - lastSendTime >= SEND_INTERVAL);
+  bool changeDue = faultChanged && (now - lastSendTime >= MIN_CHANGE_INTERVAL);
 
+  if (periodicDue || changeDue) {
+    sendToBackend(voltageA, voltageB, voltageC);
     lastSendTime = millis();
+    hasSentOnce = true;
+    prevFaultA = faultA;
+    prevFaultB = faultB;
+    prevFaultC = faultC;
   }
 
   delay(1000);

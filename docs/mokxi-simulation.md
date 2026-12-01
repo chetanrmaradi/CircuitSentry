@@ -23,6 +23,17 @@ The sketch embedded in `diagram.mokxi.json`:
 
 **Wi-Fi credentials:** The checked-in diagram currently specifies `Wokwi-GUEST` with an empty password. Use the exact credentials supported by the current Mokxi project settings. Do not assume the checked-in values are correct unless the simulator successfully connects.
 
+## Connect Mokxi to the deployed Render backend (recommended)
+
+The sketch in `diagram.mokxi.json` and `Imported_from_Wokwi/Imported_from_Wokwi.ino` is configured to send readings directly to:
+
+`https://circuitsentry.onrender.com/api/data`
+
+1. Enable Mokxi's **Real Internet** feature and use the configured Wi-Fi network (`Wokwi-GUEST`).
+2. Start the simulation with all three potentiometers in their normal positions (~1.65 V) so baseline calibration captures the normal baseline.
+3. Open Serial Monitor and confirm Wi-Fi connects and `POST https://circuitsentry.onrender.com/api/data` returns HTTP **201** (`Reading accepted`). *(If Render is waking from free-tier sleep, the first request may take up to ~20–40 seconds.)*
+4. Turn one potentiometer to inject a fault, wait for the upload (triggers after 5 seconds on fault state change, or every 15 seconds), and confirm the reading appears in `GET /api/events` and on the Vercel dashboard.
+
 ## Connect Mokxi to a local backend
 
 Mokxi's simulated Wi-Fi does not automatically provide access to services on the developer laptop. For the cloud upload demonstration:

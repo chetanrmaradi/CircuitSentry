@@ -35,11 +35,11 @@ function App() {
   const isFetchingRef = useRef(false);
 
   const faultCount = zones.filter(
-    (zone) => zone.voltage < 1.3
+    (zone) => Math.abs(zone.voltage - 1.65) > 0.30
   ).length;
 
   const faultZone = zones.find(
-    (zone) => zone.voltage < 1.3
+    (zone) => Math.abs(zone.voltage - 1.65) > 0.30
   );
 
   const fetchReadings = useCallback(async (force = false) => {
@@ -83,9 +83,9 @@ function App() {
         const latest = events[events.length - 1];
 
         setZones([
-          { id: "A", name: "Zone A", voltage: latest.zones.A },
-          { id: "B", name: "Zone B", voltage: latest.zones.B },
-          { id: "C", name: "Zone C", voltage: latest.zones.C },
+          { id: "A", name: "Zone A", voltage: Number(latest.zones.A) },
+          { id: "B", name: "Zone B", voltage: Number(latest.zones.B) },
+          { id: "C", name: "Zone C", voltage: Number(latest.zones.C) },
         ]);
 
         setLastUpdate(
@@ -218,7 +218,7 @@ function App() {
 
         <div className="zone-grid">
           {zones.map((zone) => {
-            const isFault = zone.voltage < 1.3;
+            const isFault = Math.abs(zone.voltage - 1.65) > 0.30;
 
             return (
               <article className="zone-card" key={zone.id}>
@@ -245,7 +245,10 @@ function App() {
                       isFault ? "low-fill" : ""
                     }`}
                     style={{
-                      width: `${(zone.voltage / 3.3) * 100}%`,
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (zone.voltage / 3.3) * 100)
+                      )}%`,
                     }}
                   />
                 </div>
