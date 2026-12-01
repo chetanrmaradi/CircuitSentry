@@ -38,6 +38,13 @@ function isZoneFault(voltage: number | null): boolean {
   return deviation > FAULT_THRESHOLD;
 }
 
+function getLatestByTimestamp(events: EventRecord[]): EventRecord | null {
+  if (events.length === 0) {
+    return null;
+  }
+  return events[events.length - 1];
+}
+
 function selectLatestEvent(
   events: EventRecord[],
   preferDemo: boolean
@@ -46,11 +53,14 @@ function selectLatestEvent(
     return null;
   }
 
-  const mokxiEvents = events.filter(
-    (event) => event.deviceId === "CircuitSentry-Mokxi"
+  const hardwareLatest = getLatestByTimestamp(
+    events.filter((event) => event.deviceId === "CircuitSentry-Hardware")
   );
-  const nonDemoEvents = events.filter(
-    (event) => event.deviceId !== "CircuitSentry-Demo"
+  const mokxiLatest = getLatestByTimestamp(
+    events.filter((event) => event.deviceId === "CircuitSentry-Mokxi")
+  );
+  const nonDemoLatest = getLatestByTimestamp(
+    events.filter((event) => event.deviceId !== "CircuitSentry-Demo")
   );
 
   if (preferDemo) {
@@ -60,12 +70,26 @@ function selectLatestEvent(
     }
   }
 
-  if (mokxiEvents.length > 0) {
-    return mokxiEvents[mokxiEvents.length - 1];
+  // Prefer the newest real hardware or Mokxi simulator reading over demo records.
+  if (hardwareLatest && mokxiLatest) {
+    const hwTime = Date.parse(hardwareLatest.timestamp);
+    const mokxiTime = Date.parse(mokxiLatest.timestamp);
+    if (Number.isFinite(hwTime) && Number.isFinite(mokxiTime)) {
+      return hwTime >= mokxiTime ? hardwareLatest : mokxiLatest;
+    }
+    return hardwareLatest;
   }
 
-  if (nonDemoEvents.length > 0) {
-    return nonDemoEvents[nonDemoEvents.length - 1];
+  if (hardwareLatest) {
+    return hardwareLatest;
+  }
+
+  if (mokxiLatest) {
+    return mokxiLatest;
+  }
+
+  if (nonDemoLatest) {
+    return nonDemoLatest;
   }
 
   return events[events.length - 1];
@@ -84,7 +108,7 @@ function App() {
 
   const isFetchingRef = useRef(false);
   const preferDemoRef = useRef(false);
-  const lastMokxiTimestampRef = useRef<string | null>(null);
+  const lastLiveTimestampRef = useRef<string | null>(null);
 
   const hasData = zones.every((zone) => zone.voltage !== null);
   const faultZones = zones.filter((zone) => isZoneFault(zone.voltage));
@@ -127,15 +151,19 @@ function App() {
         ? data.events
         : [];
 
-      const newestMokxi = events
-        .filter((event) => event.deviceId === "CircuitSentry-Mokxi")
+      const newestLiveDevice = events
+        .filter(
+          (event) =>
+            event.deviceId === "CircuitSentry-Hardware" ||
+            event.deviceId === "CircuitSentry-Mokxi"
+        )
         .pop();
 
       if (
-        newestMokxi &&
-        newestMokxi.timestamp !== lastMokxiTimestampRef.current
+        newestLiveDevice &&
+        newestLiveDevice.timestamp !== lastLiveTimestampRef.current
       ) {
-        lastMokxiTimestampRef.current = newestMokxi.timestamp;
+        lastLiveTimestampRef.current = newestLiveDevice.timestamp;
         preferDemoRef.current = false;
       }
 
@@ -148,7 +176,7 @@ function App() {
         setLastTimestampMs(null);
         setIsStale(false);
         setMessage(
-          "NO DATA RECEIVED — Backend is online, waiting for sensor readings from CircuitSentry-Mokxi."
+          "NO DATA RECEIVED — Backend is online, waiting for readings from CircuitSentry-Hardware or CircuitSentry-Mokxi."
         );
         return;
       }
