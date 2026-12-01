@@ -4,7 +4,11 @@ node_modules/
 !.env.example
 dist/
 build/
+*.log
 .DS_Store
+Thumbs.db
+.mokxi/
+.vercel/
 
 # Local persistent prototype data (may contain device readings)
 backend/data/events.json
